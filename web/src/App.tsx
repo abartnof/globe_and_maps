@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Clock, Globe2, X } from 'lucide-react';
+import { Clock, Crosshair, Globe2, X } from 'lucide-react';
 import { GlobeScene, type FocusTarget } from '@/components/GlobeScene';
 import { SearchBar } from '@/components/SearchBar';
 import { ControlsPopover } from '@/components/ControlsPopover';
@@ -41,6 +41,7 @@ type InfoCardState =
       toYear: number;
       memberOf?: string;
       area: number;
+      centroid: [number, number];
       color: string;
     }
   | {
@@ -187,7 +188,9 @@ export default function App() {
       infoCard.fromYear !== activeRec.f ||
       infoCard.toYear !== activeRec.t ||
       infoCard.memberOf !== activeRec.m ||
-      infoCard.area !== activeRec.a
+      infoCard.area !== activeRec.a ||
+      infoCard.centroid[0] !== activeRec.c[0] ||
+      infoCard.centroid[1] !== activeRec.c[1]
     ) {
       setInfoCard({
         ...infoCard,
@@ -195,6 +198,7 @@ export default function App() {
         toYear: activeRec.t,
         memberOf: activeRec.m,
         area: activeRec.a,
+        centroid: activeRec.c,
       });
     }
   }, [activeByName, infoCard]);
@@ -230,6 +234,7 @@ export default function App() {
           toYear: activeRec.t,
           memberOf: activeRec.m,
           area: activeRec.a,
+          centroid: activeRec.c,
           color: summary.color,
         });
         setFocusTarget({
@@ -256,6 +261,7 @@ export default function App() {
       toYear: summary.toYear,
       memberOf: summary.memberOf,
       area: summary.maxArea,
+      centroid: summary.centroid,
       color: summary.color,
     });
     setFocusTarget({
@@ -279,6 +285,7 @@ export default function App() {
           toYear: hit.t,
           memberOf: hit.m,
           area: hit.a,
+          centroid: hit.c,
           color: hashColor(hit.n),
         });
       } else {
@@ -406,9 +413,26 @@ export default function App() {
                     </h2>
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                    <span className="font-mono tabular-nums">
-                      {formatYear(infoCard.fromYear)} –{' '}
-                      {formatYear(infoCard.toYear)}
+                    <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                      <button
+                        type="button"
+                        onClick={() => handleYearChange(infoCard.fromYear)}
+                        title={`Jump to ${formatYear(infoCard.fromYear)}`}
+                        aria-label={`Jump to start year ${formatYear(infoCard.fromYear)}`}
+                        className="rounded px-1 py-0.5 transition-colors hover:bg-secondary hover:text-foreground"
+                      >
+                        {formatYear(infoCard.fromYear)}
+                      </button>
+                      <span className="text-muted-foreground/60">–</span>
+                      <button
+                        type="button"
+                        onClick={() => handleYearChange(infoCard.toYear)}
+                        title={`Jump to ${formatYear(infoCard.toYear)}`}
+                        aria-label={`Jump to end year ${formatYear(infoCard.toYear)}`}
+                        className="rounded px-1 py-0.5 transition-colors hover:bg-secondary hover:text-foreground"
+                      >
+                        {formatYear(infoCard.toYear)}
+                      </button>
                     </span>
                     {infoCard.area > 0 && (
                       <Badge
@@ -428,16 +452,36 @@ export default function App() {
                     )}
                   </div>
                 </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  onClick={handleDismissCard}
-                  aria-label="Close polity info"
-                  className="-mr-1 -mt-0.5 h-7 w-7 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </Button>
+                <div className="-mr-1 -mt-0.5 flex shrink-0 items-center gap-0.5">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() =>
+                      setFocusTarget({
+                        lat: infoCard.centroid[0],
+                        lon: infoCard.centroid[1],
+                        dist: computeZoomDist(infoCard.area),
+                        ts: Date.now(),
+                      })
+                    }
+                    title={`Re-center on ${infoCard.name}`}
+                    aria-label={`Re-center on ${infoCard.name}`}
+                    className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground"
+                  >
+                    <Crosshair className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={handleDismissCard}
+                    aria-label="Close polity info"
+                    className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
               </div>
             </Card>
           )}

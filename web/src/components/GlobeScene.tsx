@@ -36,8 +36,6 @@ const ATMOSPHERE_RADIUS = EARTH_RADIUS * 1.09;
 const SKY_RADIUS = 90;
 const MIN_CAMERA_DIST = 2.45;
 const MAX_CAMERA_DIST = 8.5;
-const OVERLAY_WIDTH = 2048;
-const OVERLAY_HEIGHT = 1024;
 const FLY_DURATION_MS = 900;
 const TAP_MAX_MOVE_PX = 8;
 
@@ -181,7 +179,9 @@ function ringCrossesAntimeridian(ring: Array<[number, number]>): boolean {
 function tracePolityRings(
   ctx: CanvasRenderingContext2D,
   rings: Array<Array<[number, number]>>,
-  closeRings: boolean
+  closeRings: boolean,
+  overlayWidth: number,
+  overlayHeight: number
 ): void {
   ctx.beginPath();
   for (let ri = 0; ri < rings.length; ri++) {
@@ -190,15 +190,15 @@ function tracePolityRings(
 
     let prevLon = ring[0][0];
     ctx.moveTo(
-      ((prevLon + 180) / 360) * OVERLAY_WIDTH,
-      ((90 - ring[0][1]) / 180) * OVERLAY_HEIGHT
+      ((prevLon + 180) / 360) * overlayWidth,
+      ((90 - ring[0][1]) / 180) * overlayHeight
     );
 
     for (let pi = 1; pi < ring.length; pi++) {
       const lon = ring[pi][0];
       const lat = ring[pi][1];
-      const x = ((lon + 180) / 360) * OVERLAY_WIDTH;
-      const y = ((90 - lat) / 180) * OVERLAY_HEIGHT;
+      const x = ((lon + 180) / 360) * overlayWidth;
+      const y = ((90 - lat) / 180) * overlayHeight;
 
       if (Math.abs(lon - prevLon) > 180) {
         ctx.moveTo(x, y);
@@ -220,7 +220,9 @@ function drawPolityShape(
   fillAlpha: number,
   strokeStyle: string,
   strokeAlpha: number,
-  strokeWidth: number
+  strokeWidth: number,
+  overlayWidth: number,
+  overlayHeight: number
 ): void {
   const normalRings: Array<Array<[number, number]>> = [];
   const seamRings: Array<Array<[number, number]>> = [];
@@ -234,7 +236,7 @@ function drawPolityShape(
   }
 
   if (normalRings.length > 0) {
-    tracePolityRings(ctx, normalRings, true);
+    tracePolityRings(ctx, normalRings, true, overlayWidth, overlayHeight);
     ctx.globalAlpha = fillAlpha;
     ctx.fillStyle = fillStyle;
     ctx.fill('evenodd');
@@ -246,7 +248,7 @@ function drawPolityShape(
   }
 
   if (seamRings.length > 0) {
-    tracePolityRings(ctx, seamRings, false);
+    tracePolityRings(ctx, seamRings, false, overlayWidth, overlayHeight);
     ctx.globalAlpha = strokeAlpha;
     ctx.strokeStyle = strokeStyle;
     ctx.lineWidth = strokeWidth;
@@ -266,6 +268,8 @@ interface FloatingLabelItem {
   unitPos: THREE.Vector3;
   halfW: number;
   halfH: number;
+  area: number;
+  isHighlighted: boolean;
 }
 
 function boxesOverlap(a: LabelBox, b: LabelBox): boolean {
@@ -326,7 +330,9 @@ function buildGraticuleGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
-const MAX_FLOATING_LABELS = 45;
+const MAX_FLOATING_LABELS_GLOBAL = 45;
+const MAX_FLOATING_LABELS_ZOOMED = 120;
+const MAX_FLOATING_LABEL_POOL = 200;
 
 interface FlyAnimation {
   startDir: THREE.Vector3;
@@ -348,6 +354,8 @@ interface SceneRefs {
   overlayCanvas: HTMLCanvasElement;
   overlayCtx: CanvasRenderingContext2D;
   overlayTexture: THREE.CanvasTexture;
+  overlayWidth: number;
+  overlayHeight: number;
   equatorLine: THREE.LineLoop;
   gridLines: THREE.LineSegments;
   starGroup: THREE.Group;
@@ -493,9 +501,15 @@ export function GlobeScene({
     scene.add(atmoMesh);
 
     // Offscreen equirectangular canvas for Cliopatria borders & fills
+    // Use 4096×2048 on desktop GPUs that support it for sharper zoomed-in borders
+    const useHiResOverlay =
+      renderer.capabilities.maxTextureSize >= 4096 &&
+      Math.max(window.innerWidth, window.innerHeight) >= 900;
+    const overlayWidth = useHiResOverlay ? 4096 : 2048;
+    const overlayHeight = useHiResOverlay ? 2048 : 1024;
     const overlayCanvas = document.createElement('canvas');
-    overlayCanvas.width = OVERLAY_WIDTH;
-    overlayCanvas.height = OVERLAY_HEIGHT;
+    overlayCanvas.width = overlayWidth;
+    overlayCanvas.height = overlayHeight;
     const overlayCtx = overlayCanvas.getContext('2d');
     if (!overlayCtx) {
       throw new Error('Could not acquire 2D context for polity overlay canvas.');
@@ -563,6 +577,8 @@ export function GlobeScene({
       overlayCanvas,
       overlayCtx,
       overlayTexture,
+      overlayWidth,
+      overlayHeight,
       equatorLine,
       gridLines,
       starGroup,
@@ -692,13 +708,27 @@ export function GlobeScene({
       if (items.length === 0) return;
 
       camDir.copy(camera.position).normalize();
+      const camDist = camera.position.length();
+      // Zoom factor: 0 when zoomed out (>= 4.6), 1 when fully zoomed in (MIN_CAMERA_DIST)
+      const closeT = THREE.MathUtils.clamp((4.6 - camDist) / (4.6 - MIN_CAMERA_DIST), 0, 1);
+      const minLabelArea = 50000 * Math.pow(1 - closeT, 2.2);
+      const maxVisibleLabels = Math.round(
+        THREE.MathUtils.lerp(MAX_FLOATING_LABELS_GLOBAL, MAX_FLOATING_LABELS_ZOOMED, closeT)
+      );
       const labelRadius = EARTH_RADIUS + Math.max(0.03, reliefScaleRef.current * 0.85) + 0.025;
       const viewW = refs.viewWidth;
       const viewH = refs.viewHeight;
       placedLabelBoxes.length = 0;
+      let visibleCount = 0;
 
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
+        if (!item.isHighlighted && (visibleCount >= maxVisibleLabels || item.area < minLabelArea)) {
+          item.el.style.opacity = '0';
+          item.el.style.visibility = 'hidden';
+          continue;
+        }
+
         const dot = item.unitPos.dot(camDir);
         if (dot < 0.24) {
           item.el.style.opacity = '0';
@@ -707,7 +737,7 @@ export function GlobeScene({
         }
 
         projVec.copy(item.unitPos).multiplyScalar(labelRadius).project(camera);
-        if (projVec.z > 1) {
+        if (projVec.z > 1 || Math.abs(projVec.x) > 1.15 || Math.abs(projVec.y) > 1.15) {
           item.el.style.opacity = '0';
           item.el.style.visibility = 'hidden';
           continue;
@@ -737,6 +767,7 @@ export function GlobeScene({
         }
 
         placedLabelBoxes.push(box);
+        visibleCount++;
         const alpha = THREE.MathUtils.clamp((dot - 0.24) / 0.28, 0, 1);
         item.el.style.visibility = 'visible';
         item.el.style.opacity = alpha.toFixed(2);
@@ -825,9 +856,10 @@ export function GlobeScene({
     if (!refs) return;
 
     const frameId = requestAnimationFrame(() => {
-      const { overlayCtx: ctx, overlayTexture, overlayMesh } = refs;
+      const { overlayCtx: ctx, overlayTexture, overlayMesh, overlayWidth, overlayHeight } = refs;
+      const strokeScale = overlayWidth / 2048;
       overlayMesh.visible = showBorders;
-      ctx.clearRect(0, 0, OVERLAY_WIDTH, OVERLAY_HEIGHT);
+      ctx.clearRect(0, 0, overlayWidth, overlayHeight);
 
       if (!showBorders) {
         overlayTexture.needsUpdate = true;
@@ -848,7 +880,7 @@ export function GlobeScene({
         }
 
         const color = hashColor(rec.n);
-        drawPolityShape(ctx, rec.r, color, 0.32, color, 0.75, 1.25);
+        drawPolityShape(ctx, rec.r, color, 0.32, color, 0.78, 1.25 * strokeScale, overlayWidth, overlayHeight);
       }
 
       // Draw highlighted polity on top with crisp glowing gold outline
@@ -857,8 +889,8 @@ export function GlobeScene({
         const color = hashColor(rec.n);
         ctx.save();
         ctx.shadowColor = 'rgba(254, 240, 138, 0.85)';
-        ctx.shadowBlur = 8;
-        drawPolityShape(ctx, rec.r, color, 0.52, '#fef08a', 0.96, 3);
+        ctx.shadowBlur = 8 * strokeScale;
+        drawPolityShape(ctx, rec.r, color, 0.52, '#fef08a', 0.96, 3 * strokeScale, overlayWidth, overlayHeight);
         ctx.restore();
       }
 
@@ -894,17 +926,13 @@ export function GlobeScene({
     }
 
     const candidates = Array.from(activeByName.values())
-      .filter((rec) => {
-        const isHighlighted = highlightedPolity !== null && rec.n === highlightedPolity;
-        return isHighlighted || rec.a >= 50000;
-      })
       .sort((a, b) => {
         const aHi = highlightedPolity !== null && a.n === highlightedPolity;
         const bHi = highlightedPolity !== null && b.n === highlightedPolity;
         if (aHi !== bHi) return aHi ? -1 : 1;
         return b.a - a.a;
       })
-      .slice(0, MAX_FLOATING_LABELS);
+      .slice(0, MAX_FLOATING_LABEL_POOL);
 
     const frag = document.createDocumentFragment();
     const items: FloatingLabelItem[] = [];
@@ -961,6 +989,8 @@ export function GlobeScene({
         unitPos,
         halfW: approxWidth * 0.5,
         halfH: approxHeight * 0.5,
+        area: rec.a,
+        isHighlighted,
       });
     }
 
