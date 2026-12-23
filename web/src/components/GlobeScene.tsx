@@ -427,6 +427,22 @@ export function GlobeScene({
       TWO: THREE.TOUCH.DOLLY_ROTATE,
     };
 
+    // Scale orbit drag speed with camera altitude so dragging tracks the surface when zoomed in
+    const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+    const syncRotateSpeed = () => {
+      const dist = camera.position.length();
+      const altitude = Math.max(dist - EARTH_RADIUS, 0.05);
+      const oneToOne = (altitude * tanHalfFov) / (Math.PI * EARTH_RADIUS);
+      const zoomT = THREE.MathUtils.clamp(
+        (dist - MIN_CAMERA_DIST) / (MAX_CAMERA_DIST - MIN_CAMERA_DIST),
+        0,
+        1
+      );
+      const multiplier = THREE.MathUtils.lerp(1.15, 2.0, zoomT);
+      controls.rotateSpeed = THREE.MathUtils.clamp(oneToOne * multiplier, 0.03, 0.85);
+    };
+    syncRotateSpeed();
+
     // Lighting: balanced sunlit key + subtle ambient + cool rim fill
     const ambientLight = new THREE.AmbientLight(0xdbeafe, 0.85);
     scene.add(ambientLight);
@@ -562,8 +578,10 @@ export function GlobeScene({
     // Cancel camera fly-to animation as soon as the user interacts
     const handleControlStart = () => {
       refs.flyAnim = null;
+      syncRotateSpeed();
     };
     controls.addEventListener('start', handleControlStart);
+    controls.addEventListener('change', syncRotateSpeed);
 
     // Tap / click detection via raycasting
     const raycaster = new THREE.Raycaster();
@@ -652,6 +670,7 @@ export function GlobeScene({
         }
       }
 
+      syncRotateSpeed();
       controls.update();
       renderer.render(scene, camera);
 
@@ -730,6 +749,7 @@ export function GlobeScene({
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
       controls.removeEventListener('start', handleControlStart);
+      controls.removeEventListener('change', syncRotateSpeed);
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
       renderer.domElement.removeEventListener('pointerup', handlePointerUp);
       renderer.domElement.removeEventListener('pointercancel', handlePointerCancel);
