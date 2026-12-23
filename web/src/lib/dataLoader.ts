@@ -22,16 +22,20 @@ export async function decompressGzipBase64<T>(b64: string): Promise<T> {
  */
 export function formatYear(year: number): string {
   const rounded = Math.round(year);
-  if (rounded <= 0) {
-    return `${Math.abs(rounded) + (rounded === 0 ? 1 : 0)} BCE`;
-  }
+  if (rounded < 0) return `${Math.abs(rounded)} BCE`;
+  if (rounded === 0) return '1 BCE';
   return `${rounded} CE`;
 }
+
+const COLOR_CACHE = new Map<string, string>();
 
 /**
  * Produces a deterministic, muted cartographic HSL color string for a polity name.
  */
 export function hashColor(name: string): string {
+  const cached = COLOR_CACHE.get(name);
+  if (cached !== undefined) return cached;
+
   let hash = 2166136261;
   for (let i = 0; i < name.length; i++) {
     hash ^= name.charCodeAt(i);
@@ -43,7 +47,9 @@ export function hashColor(name: string): string {
   // Subtle variation in saturation and lightness for a cohesive atlas palette
   const saturation = 38 + ((unsigned >> 8) % 24); // 38% - 61%
   const lightness = 46 + ((unsigned >> 16) % 16); // 46% - 61%
-  return `hsl(${hue}, ${saturation}%, ${lightness}%)`;
+  const color = `hsl(${hue}, ${saturation}%, ${lightness}%)`;
+  COLOR_CACHE.set(name, color);
+  return color;
 }
 
 /**

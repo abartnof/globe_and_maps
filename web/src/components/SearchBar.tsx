@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils';
 export interface SearchBarProps {
   summaries: PolitySummary[];
   currentYear: number;
+  activeNames?: Set<string>;
   onSelectPolity: (summary: PolitySummary) => void;
   className?: string;
 }
@@ -19,6 +20,7 @@ export interface SearchBarProps {
 export function SearchBar({
   summaries,
   currentYear,
+  activeNames,
   onSelectPolity,
   className,
 }: SearchBarProps) {
@@ -100,7 +102,7 @@ export function SearchBar({
           onFocus={() => setIsOpen(true)}
           placeholder="Search empires & polities…"
           aria-label="Search empires and polities"
-          className="h-10 rounded-xl border-border/70 bg-card/80 pl-9 pr-9 text-sm shadow-lg backdrop-blur-xl placeholder:text-muted-foreground/80 focus-visible:ring-1"
+          className="h-10 rounded-xl border-border/70 bg-card/80 pl-9 pr-9 text-base shadow-lg backdrop-blur-xl placeholder:text-muted-foreground/80 focus-visible:ring-1 sm:text-sm"
           autoComplete="off"
           autoCorrect="off"
           spellCheck={false}
@@ -128,8 +130,9 @@ export function SearchBar({
           ) : (
             <ul role="listbox" aria-label="Search results" className="space-y-0.5">
               {matches.map((item) => {
-                const isActive =
-                  item.fromYear <= currentYear && item.toYear >= currentYear;
+                const isActive = activeNames
+                  ? activeNames.has(item.name)
+                  : item.fromYear <= currentYear && item.toYear >= currentYear;
                 return (
                   <li key={item.name} role="option" aria-selected={false}>
                     <button

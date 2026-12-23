@@ -20,6 +20,7 @@ export interface GlobeSceneProps {
   year: number;
   reliefScale: number;
   showBorders: boolean;
+  showLabels?: boolean;
   showConstellations: boolean;
   highlightedPolity: string | null;
   focusTarget: FocusTarget | null;
@@ -162,9 +163,23 @@ function slerpUnitVectors(
     .normalize();
 }
 
+function ringCrossesAntimeridian(ring: Array<[number, number]>): boolean {
+  if (ring.length < 2) return false;
+  let prevLon = ring[0][0];
+  for (let pi = 1; pi < ring.length; pi++) {
+    const lon = ring[pi][0];
+    if (Math.abs(lon - prevLon) > 180) {
+      return true;
+    }
+    prevLon = lon;
+  }
+  return Math.abs(ring[0][0] - prevLon) > 180;
+}
+
 function tracePolityRings(
   ctx: CanvasRenderingContext2D,
-  rings: Array<Array<[number, number]>>
+  rings: Array<Array<[number, number]>>,
+  closeRings: boolean
 ): void {
   ctx.beginPath();
   for (let ri = 0; ri < rings.length; ri++) {
@@ -190,8 +205,66 @@ function tracePolityRings(
       }
       prevLon = lon;
     }
-    ctx.closePath();
+    if (closeRings) {
+      ctx.closePath();
+    }
   }
+}
+
+function drawPolityShape(
+  ctx: CanvasRenderingContext2D,
+  rings: Array<Array<[number, number]>>,
+  fillStyle: string,
+  fillAlpha: number,
+  strokeStyle: string,
+  strokeAlpha: number,
+  strokeWidth: number
+): void {
+  const normalRings: Array<Array<[number, number]>> = [];
+  const seamRings: Array<Array<[number, number]>> = [];
+
+  for (let i = 0; i < rings.length; i++) {
+    if (ringCrossesAntimeridian(rings[i])) {
+      seamRings.push(rings[i]);
+    } else {
+      normalRings.push(rings[i]);
+    }
+  }
+
+  if (normalRings.length > 0) {
+    tracePolityRings(ctx, normalRings, true);
+    ctx.globalAlpha = fillAlpha;
+    ctx.fillStyle = fillStyle;
+    ctx.fill('evenodd');
+
+    ctx.globalAlpha = strokeAlpha;
+    ctx.strokeStyle = strokeStyle;
+    ctx.lineWidth = strokeWidth;
+    ctx.stroke();
+  }
+
+  if (seamRings.length > 0) {
+    tracePolityRings(ctx, seamRings, false);
+    ctx.globalAlpha = strokeAlpha;
+    ctx.strokeStyle = strokeStyle;
+    ctx.lineWidth = strokeWidth;
+    ctx.stroke();
+  }
+}
+
+interface LabelBox {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+function boxesOverlapWrapped(a: LabelBox, b: LabelBox): boolean {
+  if (a.y2 < b.y1 || a.y1 > b.y2) return false;
+  if (!(a.x2 < b.x1 || a.x1 > b.x2)) return true;
+  if (!(a.x2 + OVERLAY_WIDTH < b.x1 || a.x1 + OVERLAY_WIDTH > b.x2)) return true;
+  if (!(a.x2 - OVERLAY_WIDTH < b.x1 || a.x1 - OVERLAY_WIDTH > b.x2)) return true;
+  return false;
 }
 
 interface FlyAnimation {
@@ -226,6 +299,7 @@ export function GlobeScene({
   year,
   reliefScale,
   showBorders,
+  showLabels = true,
   showConstellations,
   highlightedPolity,
   focusTarget,
@@ -252,7 +326,7 @@ export function GlobeScene({
     const height = Math.max(container.clientHeight, 1);
 
     const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 250);
-    camera.position.copy(latLonToVec3(26, 16, 4.5));
+    camera.position.copy(latLonToVec3(28, 25, 4.9));
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -269,13 +343,12 @@ export function GlobeScene({
     container.appendChild(renderer.domElement);
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
-    controls.dampingFactor = 0.06;
+    controls.enableDamping = false;
     controls.enablePan = false;
     controls.minDistance = MIN_CAMERA_DIST;
     controls.maxDistance = MAX_CAMERA_DIST;
-    controls.rotateSpeed = 0.65;
-    controls.zoomSpeed = 0.85;
+    controls.rotateSpeed = 0.85;
+    controls.zoomSpeed = 0.95;
     controls.touches = {
       ONE: THREE.TOUCH.ROTATE,
       TWO: THREE.TOUCH.DOLLY_ROTATE,
@@ -522,69 +595,123 @@ export function GlobeScene({
     refs.overlayMat.displacementScale = reliefScale;
   }, [reliefScale]);
 
-  // Redraw Cliopatria political borders & fills when data, year, selection, or toggle changes
+  // Redraw Cliopatria political borders, fills & labels when data, year, selection, or toggles change
   useEffect(() => {
     const refs = refsRef.current;
     if (!refs) return;
 
-    const { overlayCtx: ctx, overlayTexture, overlayMesh } = refs;
-    overlayMesh.visible = showBorders;
-    ctx.clearRect(0, 0, OVERLAY_WIDTH, OVERLAY_HEIGHT);
+    const frameId = requestAnimationFrame(() => {
+      const { overlayCtx: ctx, overlayTexture, overlayMesh } = refs;
+      overlayMesh.visible = showBorders;
+      ctx.clearRect(0, 0, OVERLAY_WIDTH, OVERLAY_HEIGHT);
 
-    if (!showBorders) {
-      overlayTexture.needsUpdate = true;
-      return;
-    }
-
-    const highlightedRecords: PolityRecord[] = [];
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-
-    for (let i = 0; i < records.length; i++) {
-      const rec = records[i];
-      if (rec.f > year || rec.t < year) continue;
-
-      if (highlightedPolity && rec.n === highlightedPolity) {
-        highlightedRecords.push(rec);
-        continue;
+      if (!showBorders) {
+        overlayTexture.needsUpdate = true;
+        return;
       }
 
-      const color = hashColor(rec.n);
-      tracePolityRings(ctx, rec.r);
+      const activeByName = new Map<string, PolityRecord>();
+      const highlightedRecords: PolityRecord[] = [];
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
 
-      ctx.globalAlpha = 0.32;
-      ctx.fillStyle = color;
-      ctx.fill('evenodd');
+      for (let i = 0; i < records.length; i++) {
+        const rec = records[i];
+        if (rec.f > year || rec.t < year) continue;
 
-      ctx.globalAlpha = 0.75;
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.25;
-      ctx.stroke();
-    }
+        const existing = activeByName.get(rec.n);
+        if (!existing || rec.a > existing.a) {
+          activeByName.set(rec.n, rec);
+        }
 
-    // Draw highlighted polity on top with crisp glowing white/gold outline
-    for (let i = 0; i < highlightedRecords.length; i++) {
-      const rec = highlightedRecords[i];
-      const color = hashColor(rec.n);
-      tracePolityRings(ctx, rec.r);
+        if (highlightedPolity && rec.n === highlightedPolity) {
+          highlightedRecords.push(rec);
+          continue;
+        }
 
-      ctx.globalAlpha = 0.52;
-      ctx.fillStyle = color;
-      ctx.fill('evenodd');
+        const color = hashColor(rec.n);
+        drawPolityShape(ctx, rec.r, color, 0.32, color, 0.75, 1.25);
+      }
 
-      ctx.save();
-      ctx.shadowColor = 'rgba(254, 240, 138, 0.85)';
-      ctx.shadowBlur = 8;
-      ctx.globalAlpha = 0.96;
-      ctx.strokeStyle = '#fef08a';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-      ctx.restore();
-    }
+      // Draw highlighted polity on top with crisp glowing gold outline
+      for (let i = 0; i < highlightedRecords.length; i++) {
+        const rec = highlightedRecords[i];
+        const color = hashColor(rec.n);
+        ctx.save();
+        ctx.shadowColor = 'rgba(254, 240, 138, 0.85)';
+        ctx.shadowBlur = 8;
+        drawPolityShape(ctx, rec.r, color, 0.52, '#fef08a', 0.96, 3);
+        ctx.restore();
+      }
 
-    ctx.globalAlpha = 1;
-    overlayTexture.needsUpdate = true;
-  }, [records, year, highlightedPolity, showBorders]);
+      // Draw smart, legible polity labels sorted largest-area first (highlighted always first)
+      if (showLabels) {
+        const candidates = Array.from(activeByName.values()).sort((a, b) => {
+          const aHi = highlightedPolity !== null && a.n === highlightedPolity;
+          const bHi = highlightedPolity !== null && b.n === highlightedPolity;
+          if (aHi !== bHi) return aHi ? -1 : 1;
+          return b.a - a.a;
+        });
+
+        const placedBoxes: LabelBox[] = [];
+        const padX = 6;
+        const padY = 3;
+
+        ctx.globalAlpha = 1;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(5, 8, 17, 0.85)';
+        ctx.lineWidth = 4;
+
+        for (let i = 0; i < candidates.length; i++) {
+          const rec = candidates[i];
+          const isHighlighted = highlightedPolity !== null && rec.n === highlightedPolity;
+          if (!isHighlighted && rec.a < 120000) continue;
+
+          const [lat, lon] = rec.c;
+          const x = ((lon + 180) / 360) * OVERLAY_WIDTH;
+          const y = ((90 - lat) / 180) * OVERLAY_HEIGHT;
+
+          const fontSize = Math.round(
+            THREE.MathUtils.clamp(
+              11 + Math.log10(Math.max(rec.a, 10000) / 10000) * 5.2,
+              11,
+              22
+            )
+          );
+          ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+
+          const textWidth = ctx.measureText(rec.n).width;
+          const box: LabelBox = {
+            x1: x - textWidth / 2 - padX,
+            y1: y - fontSize / 2 - padY,
+            x2: x + textWidth / 2 + padX,
+            y2: y + fontSize / 2 + padY,
+          };
+
+          let overlaps = false;
+          for (let bi = 0; bi < placedBoxes.length; bi++) {
+            if (boxesOverlapWrapped(box, placedBoxes[bi])) {
+              overlaps = true;
+              break;
+            }
+          }
+          if (overlaps) continue;
+
+          placedBoxes.push(box);
+          ctx.fillStyle = isHighlighted ? '#fef08a' : 'rgba(241, 245, 249, 0.92)';
+          ctx.strokeText(rec.n, x, y);
+          ctx.fillText(rec.n, x, y);
+        }
+      }
+
+      ctx.globalAlpha = 1;
+      overlayTexture.needsUpdate = true;
+    });
+
+    return () => cancelAnimationFrame(frameId);
+  }, [records, year, highlightedPolity, showBorders, showLabels]);
 
   // Build real J2000 starfield & constellations when celestial payload loads
   useEffect(() => {
@@ -701,15 +828,24 @@ export function GlobeScene({
     const refs = refsRef.current;
     if (!refs || !focusTarget) return;
 
-    const startPos = refs.camera.position;
-    const startDist = startPos.length();
-    const startDir = startPos.clone().normalize();
     const endDir = latLonToVec3(focusTarget.lat, focusTarget.lon, 1).normalize();
     const endDist = THREE.MathUtils.clamp(
       focusTarget.dist ?? 3.9,
       MIN_CAMERA_DIST,
       MAX_CAMERA_DIST
     );
+
+    if (focusTarget.ts === 0) {
+      refs.flyAnim = null;
+      refs.camera.position.copy(endDir).multiplyScalar(endDist);
+      refs.camera.lookAt(0, 0, 0);
+      refs.controls.update();
+      return;
+    }
+
+    const startPos = refs.camera.position;
+    const startDist = startPos.length();
+    const startDir = startPos.clone().normalize();
 
     refs.flyAnim = {
       startDir,

@@ -108,6 +108,7 @@ export default function App() {
 
   const [reliefScale, setReliefScale] = React.useState<number>(0.08);
   const [showBorders, setShowBorders] = React.useState<boolean>(true);
+  const [showLabels, setShowLabels] = React.useState<boolean>(true);
   const [showConstellations, setShowConstellations] =
     React.useState<boolean>(true);
 
@@ -151,23 +152,57 @@ export default function App() {
 
   const summaries = React.useMemo(() => buildSummaries(records), [records]);
 
-  const activeCount = React.useMemo(() => {
-    if (records.length === 0) return 0;
-    const seen = new Set<string>();
+  const activeByName = React.useMemo(() => {
+    const map = new Map<string, PolityRecord>();
     for (let i = 0; i < records.length; i++) {
       const rec = records[i];
       if (rec.f <= year && rec.t >= year) {
-        seen.add(rec.n);
+        const existing = map.get(rec.n);
+        if (!existing || rec.a > existing.a) {
+          map.set(rec.n, rec);
+        }
       }
     }
-    return seen.size;
+    return map;
   }, [records, year]);
+
+  const activeNames = React.useMemo(
+    () => new Set(activeByName.keys()),
+    [activeByName]
+  );
+
+  const activeCount = activeByName.size;
+
+  React.useEffect(() => {
+    if (infoCard?.type !== 'active') return;
+    const activeRec = activeByName.get(infoCard.name);
+    if (!activeRec) {
+      setInfoCard(null);
+      setHighlightedPolity((curr) => (curr === infoCard.name ? null : curr));
+      return;
+    }
+    if (
+      infoCard.fromYear !== activeRec.f ||
+      infoCard.toYear !== activeRec.t ||
+      infoCard.memberOf !== activeRec.m ||
+      infoCard.area !== activeRec.a
+    ) {
+      setInfoCard({
+        ...infoCard,
+        fromYear: activeRec.f,
+        toYear: activeRec.t,
+        memberOf: activeRec.m,
+        area: activeRec.a,
+      });
+    }
+  }, [activeByName, infoCard]);
 
   React.useEffect(() => {
     if (!isPlaying) return;
     const timer = window.setInterval(() => {
       setYear((prev) => {
-        const next = prev + stepSpeed;
+        let next = prev + stepSpeed;
+        if (next === 0) next = stepSpeed > 0 ? 1 : -1;
         return next > MAX_YEAR ? MIN_YEAR : next;
       });
     }, 120);
@@ -183,29 +218,29 @@ export default function App() {
 
   const handleSelectPolity = React.useCallback(
     (summary: PolitySummary) => {
-      const existsNow = summary.fromYear <= year && summary.toYear >= year;
-      if (existsNow) {
-        setHighlightedPolity(summary.name);
+      const activeRec = activeByName.get(summary.name);
+      if (activeRec) {
+        setHighlightedPolity(activeRec.n);
         setInfoCard({
           type: 'active',
-          name: summary.name,
-          fromYear: summary.fromYear,
-          toYear: summary.toYear,
-          memberOf: summary.memberOf,
-          area: summary.maxArea,
+          name: activeRec.n,
+          fromYear: activeRec.f,
+          toYear: activeRec.t,
+          memberOf: activeRec.m,
+          area: activeRec.a,
           color: summary.color,
         });
         setFocusTarget({
-          lat: summary.centroid[0],
-          lon: summary.centroid[1],
-          dist: computeZoomDist(summary.maxArea),
+          lat: activeRec.c[0],
+          lon: activeRec.c[1],
+          dist: computeZoomDist(activeRec.a),
           ts: Date.now(),
         });
       } else {
         setInfoCard({ type: 'travel', summary });
       }
     },
-    [year]
+    [activeByName]
   );
 
   const handleTimeTravel = React.useCallback((summary: PolitySummary) => {
@@ -262,7 +297,8 @@ export default function App() {
   }, []);
 
   const handleYearChange = React.useCallback((nextYear: number) => {
-    setYear(Math.max(MIN_YEAR, Math.min(MAX_YEAR, nextYear)));
+    const clamped = Math.max(MIN_YEAR, Math.min(MAX_YEAR, nextYear));
+    setYear((prev) => (clamped === 0 ? (prev < 0 ? 1 : -1) : clamped));
   }, []);
 
   return (
@@ -273,6 +309,7 @@ export default function App() {
         year={year}
         reliefScale={reliefScale}
         showBorders={showBorders}
+        showLabels={showLabels}
         showConstellations={showConstellations}
         highlightedPolity={highlightedPolity}
         focusTarget={focusTarget}
@@ -287,6 +324,7 @@ export default function App() {
             <SearchBar
               summaries={summaries}
               currentYear={year}
+              activeNames={activeNames}
               onSelectPolity={handleSelectPolity}
               className="flex-1"
             />
@@ -295,6 +333,8 @@ export default function App() {
               onReliefScaleChange={setReliefScale}
               showBorders={showBorders}
               onShowBordersChange={setShowBorders}
+              showLabels={showLabels}
+              onShowLabelsChange={setShowLabels}
               showConstellations={showConstellations}
               onShowConstellationsChange={setShowConstellations}
               onResetView={handleResetView}

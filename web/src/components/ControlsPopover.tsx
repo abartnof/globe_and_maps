@@ -15,6 +15,8 @@ export interface ControlsPopoverProps {
   onReliefScaleChange: (value: number) => void;
   showBorders: boolean;
   onShowBordersChange: (checked: boolean) => void;
+  showLabels: boolean;
+  onShowLabelsChange: (checked: boolean) => void;
   showConstellations: boolean;
   onShowConstellationsChange: (checked: boolean) => void;
   onResetView: () => void;
@@ -25,6 +27,8 @@ export function ControlsPopover({
   onReliefScaleChange,
   showBorders,
   onShowBordersChange,
+  showLabels,
+  onShowLabelsChange,
   showConstellations,
   onShowConstellationsChange,
   onResetView,
@@ -89,6 +93,15 @@ export function ControlsPopover({
                 checked={showBorders}
                 onCheckedChange={onShowBordersChange}
                 aria-label="Toggle borders and fills"
+              />
+            </label>
+
+            <label className="flex cursor-pointer items-center justify-between gap-3 text-sm">
+              <span className="font-medium text-foreground">Map Labels</span>
+              <Switch
+                checked={showLabels}
+                onCheckedChange={onShowLabelsChange}
+                aria-label="Toggle map labels"
               />
             </label>
 
