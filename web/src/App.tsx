@@ -111,6 +111,8 @@ export default function App() {
   const [showLabels, setShowLabels] = React.useState<boolean>(true);
   const [showConstellations, setShowConstellations] =
     React.useState<boolean>(true);
+  const [showEquator, setShowEquator] = React.useState<boolean>(true);
+  const [showGrid, setShowGrid] = React.useState<boolean>(true);
 
   const [highlightedPolity, setHighlightedPolity] = React.useState<
     string | null
@@ -311,6 +313,8 @@ export default function App() {
         showBorders={showBorders}
         showLabels={showLabels}
         showConstellations={showConstellations}
+        showEquator={showEquator}
+        showGrid={showGrid}
         highlightedPolity={highlightedPolity}
         focusTarget={focusTarget}
         celestial={celestial}
@@ -337,6 +341,10 @@ export default function App() {
               onShowLabelsChange={setShowLabels}
               showConstellations={showConstellations}
               onShowConstellationsChange={setShowConstellations}
+              showEquator={showEquator}
+              onShowEquatorChange={setShowEquator}
+              showGrid={showGrid}
+              onShowGridChange={setShowGrid}
               onResetView={handleResetView}
             />
           </div>

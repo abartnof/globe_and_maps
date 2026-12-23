@@ -21,6 +21,8 @@ export interface GlobeSceneProps {
   reliefScale: number;
   showBorders: boolean;
   showLabels?: boolean;
+  showEquator?: boolean;
+  showGrid?: boolean;
   showConstellations: boolean;
   highlightedPolity: string | null;
   focusTarget: FocusTarget | null;
@@ -259,13 +261,72 @@ interface LabelBox {
   y2: number;
 }
 
-function boxesOverlapWrapped(a: LabelBox, b: LabelBox): boolean {
-  if (a.y2 < b.y1 || a.y1 > b.y2) return false;
-  if (!(a.x2 < b.x1 || a.x1 > b.x2)) return true;
-  if (!(a.x2 + OVERLAY_WIDTH < b.x1 || a.x1 + OVERLAY_WIDTH > b.x2)) return true;
-  if (!(a.x2 - OVERLAY_WIDTH < b.x1 || a.x1 - OVERLAY_WIDTH > b.x2)) return true;
-  return false;
+interface FloatingLabelItem {
+  el: HTMLSpanElement;
+  unitPos: THREE.Vector3;
+  halfW: number;
+  halfH: number;
 }
+
+function boxesOverlap(a: LabelBox, b: LabelBox): boolean {
+  return !(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2);
+}
+
+function getEquatorScale(reliefScale: number): number {
+  return EARTH_RADIUS + Math.max(0.025, reliefScale * 0.72);
+}
+
+function getGridScale(reliefScale: number): number {
+  return EARTH_RADIUS + Math.max(0.022, reliefScale * 0.70);
+}
+
+function buildEquatorGeometry(segments = 180): THREE.BufferGeometry {
+  const positions: number[] = [];
+  for (let i = 0; i < segments; i++) {
+    const lon = (i / segments) * 360 - 180;
+    const p = latLonToVec3(0, lon, 1);
+    positions.push(p.x, p.y, p.z);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  return geo;
+}
+
+function buildGraticuleGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [];
+
+  // Parallels at -60°, -30°, 30°, 60° (0° is highlighted by the equator line)
+  const parallelLats = [-60, -30, 30, 60];
+  const parallelSegments = 120;
+  for (let li = 0; li < parallelLats.length; li++) {
+    const lat = parallelLats[li];
+    for (let i = 0; i < parallelSegments; i++) {
+      const lon0 = (i / parallelSegments) * 360 - 180;
+      const lon1 = ((i + 1) / parallelSegments) * 360 - 180;
+      const p0 = latLonToVec3(lat, lon0, 1);
+      const p1 = latLonToVec3(lat, lon1, 1);
+      positions.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
+    }
+  }
+
+  // Meridians every 30° from -180° to 150°, spanning -80° to +80° latitude
+  const meridianSegments = 64;
+  for (let lon = -180; lon <= 150; lon += 30) {
+    for (let i = 0; i < meridianSegments; i++) {
+      const lat0 = -80 + (i / meridianSegments) * 160;
+      const lat1 = -80 + ((i + 1) / meridianSegments) * 160;
+      const p0 = latLonToVec3(lat0, lon, 1);
+      const p1 = latLonToVec3(lat1, lon, 1);
+      positions.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  return geo;
+}
+
+const MAX_FLOATING_LABELS = 45;
 
 interface FlyAnimation {
   startDir: THREE.Vector3;
@@ -287,11 +348,15 @@ interface SceneRefs {
   overlayCanvas: HTMLCanvasElement;
   overlayCtx: CanvasRenderingContext2D;
   overlayTexture: THREE.CanvasTexture;
+  equatorLine: THREE.LineLoop;
+  gridLines: THREE.LineSegments;
   starGroup: THREE.Group;
   starPoints: THREE.Points | null;
   starMat: THREE.ShaderMaterial | null;
   constellationLines: THREE.LineSegments | null;
   flyAnim: FlyAnimation | null;
+  viewWidth: number;
+  viewHeight: number;
 }
 
 export function GlobeScene({
@@ -300,6 +365,8 @@ export function GlobeScene({
   reliefScale,
   showBorders,
   showLabels = true,
+  showEquator = true,
+  showGrid = true,
   showConstellations,
   highlightedPolity,
   focusTarget,
@@ -307,12 +374,18 @@ export function GlobeScene({
   onTapCoord,
 }: GlobeSceneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const labelLayerRef = useRef<HTMLDivElement | null>(null);
+  const labelItemsRef = useRef<FloatingLabelItem[]>([]);
   const refsRef = useRef<SceneRefs | null>(null);
   const onTapCoordRef = useRef(onTapCoord);
   const showConstellationsRef = useRef(showConstellations);
+  const showLabelsRef = useRef(showLabels);
+  const reliefScaleRef = useRef(reliefScale);
 
   onTapCoordRef.current = onTapCoord;
   showConstellationsRef.current = showConstellations;
+  showLabelsRef.current = showLabels;
+  reliefScaleRef.current = reliefScale;
 
   // Initialize Three.js scene once
   useEffect(() => {
@@ -433,6 +506,32 @@ export function GlobeScene({
     overlayMesh.visible = showBorders;
     scene.add(overlayMesh);
 
+    // 3D Equator great circle
+    const equatorGeo = buildEquatorGeometry(180);
+    const equatorMat = new THREE.LineBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+    });
+    const equatorLine = new THREE.LineLoop(equatorGeo, equatorMat);
+    equatorLine.scale.setScalar(getEquatorScale(reliefScale));
+    equatorLine.visible = showEquator;
+    scene.add(equatorLine);
+
+    // 3D Lat/Lon graticule grid
+    const gridGeo = buildGraticuleGeometry();
+    const gridMat = new THREE.LineBasicMaterial({
+      color: 0x93c5fd,
+      transparent: true,
+      opacity: 0.18,
+      depthWrite: false,
+    });
+    const gridLines = new THREE.LineSegments(gridGeo, gridMat);
+    gridLines.scale.setScalar(getGridScale(reliefScale));
+    gridLines.visible = showGrid;
+    scene.add(gridLines);
+
     // Celestial sphere group (stars + constellations populated reactively)
     const starGroup = new THREE.Group();
     scene.add(starGroup);
@@ -448,11 +547,15 @@ export function GlobeScene({
       overlayCanvas,
       overlayCtx,
       overlayTexture,
+      equatorLine,
+      gridLines,
       starGroup,
       starPoints: null,
       starMat: null,
       constellationLines: null,
       flyAnim: null,
+      viewWidth: width,
+      viewHeight: height,
     };
     refsRef.current = refs;
 
@@ -510,6 +613,8 @@ export function GlobeScene({
         const w = Math.max(Math.floor(entry.contentRect.width), 1);
         const h = Math.max(Math.floor(entry.contentRect.height), 1);
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        refs.viewWidth = w;
+        refs.viewHeight = h;
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
         renderer.setPixelRatio(dpr);
@@ -523,6 +628,9 @@ export function GlobeScene({
 
     // Animation loop
     const tempDir = new THREE.Vector3();
+    const camDir = new THREE.Vector3();
+    const projVec = new THREE.Vector3();
+    const placedLabelBoxes: LabelBox[] = [];
     let rafId = 0;
 
     const animate = () => {
@@ -546,6 +654,75 @@ export function GlobeScene({
 
       controls.update();
       renderer.render(scene, camera);
+
+      const labelLayer = labelLayerRef.current;
+      if (!labelLayer) return;
+
+      if (!showLabelsRef.current) {
+        if (labelLayer.style.display !== 'none') {
+          labelLayer.style.display = 'none';
+        }
+        return;
+      }
+
+      if (labelLayer.style.display === 'none') {
+        labelLayer.style.display = 'block';
+      }
+
+      const items = labelItemsRef.current;
+      if (items.length === 0) return;
+
+      camDir.copy(camera.position).normalize();
+      const labelRadius = EARTH_RADIUS + Math.max(0.03, reliefScaleRef.current * 0.85) + 0.025;
+      const viewW = refs.viewWidth;
+      const viewH = refs.viewHeight;
+      placedLabelBoxes.length = 0;
+
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        const dot = item.unitPos.dot(camDir);
+        if (dot < 0.24) {
+          item.el.style.opacity = '0';
+          item.el.style.visibility = 'hidden';
+          continue;
+        }
+
+        projVec.copy(item.unitPos).multiplyScalar(labelRadius).project(camera);
+        if (projVec.z > 1) {
+          item.el.style.opacity = '0';
+          item.el.style.visibility = 'hidden';
+          continue;
+        }
+
+        const sx = (projVec.x * 0.5 + 0.5) * viewW;
+        const sy = (-projVec.y * 0.5 + 0.5) * viewH;
+
+        const box: LabelBox = {
+          x1: sx - item.halfW,
+          y1: sy - item.halfH,
+          x2: sx + item.halfW,
+          y2: sy + item.halfH,
+        };
+
+        let overlaps = false;
+        for (let bi = 0; bi < placedLabelBoxes.length; bi++) {
+          if (boxesOverlap(box, placedLabelBoxes[bi])) {
+            overlaps = true;
+            break;
+          }
+        }
+        if (overlaps) {
+          item.el.style.opacity = '0';
+          item.el.style.visibility = 'hidden';
+          continue;
+        }
+
+        placedLabelBoxes.push(box);
+        const alpha = THREE.MathUtils.clamp((dot - 0.24) / 0.28, 0, 1);
+        item.el.style.visibility = 'visible';
+        item.el.style.opacity = alpha.toFixed(2);
+        item.el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      }
     };
     rafId = requestAnimationFrame(animate);
 
@@ -564,6 +741,10 @@ export function GlobeScene({
       atmoMat.dispose();
       overlayGeo.dispose();
       overlayMat.dispose();
+      equatorGeo.dispose();
+      equatorMat.dispose();
+      gridGeo.dispose();
+      gridMat.dispose();
       albedoTexture.dispose();
       displacementTexture.dispose();
       overlayTexture.dispose();
@@ -577,6 +758,11 @@ export function GlobeScene({
         (refs.constellationLines.material as THREE.Material).dispose();
       }
 
+      if (labelLayerRef.current) {
+        labelLayerRef.current.replaceChildren();
+      }
+      labelItemsRef.current = [];
+
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
@@ -587,15 +773,33 @@ export function GlobeScene({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Sync topographic relief scale on both Earth and border overlay
+  // Sync topographic relief scale on Earth, border overlay, equator, and graticule
   useEffect(() => {
     const refs = refsRef.current;
     if (!refs) return;
     refs.earthMat.displacementScale = reliefScale;
     refs.overlayMat.displacementScale = reliefScale;
+    refs.equatorLine.scale.setScalar(getEquatorScale(reliefScale));
+    refs.gridLines.scale.setScalar(getGridScale(reliefScale));
   }, [reliefScale]);
 
-  // Redraw Cliopatria political borders, fills & labels when data, year, selection, or toggles change
+  // Toggle 3D equator visibility
+  useEffect(() => {
+    const refs = refsRef.current;
+    if (refs) {
+      refs.equatorLine.visible = showEquator;
+    }
+  }, [showEquator]);
+
+  // Toggle 3D lat/lon graticule visibility
+  useEffect(() => {
+    const refs = refsRef.current;
+    if (refs) {
+      refs.gridLines.visible = showGrid;
+    }
+  }, [showGrid]);
+
+  // Redraw Cliopatria political borders & fills when data, year, selection, or border toggle changes
   useEffect(() => {
     const refs = refsRef.current;
     if (!refs) return;
@@ -610,7 +814,6 @@ export function GlobeScene({
         return;
       }
 
-      const activeByName = new Map<string, PolityRecord>();
       const highlightedRecords: PolityRecord[] = [];
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
@@ -618,11 +821,6 @@ export function GlobeScene({
       for (let i = 0; i < records.length; i++) {
         const rec = records[i];
         if (rec.f > year || rec.t < year) continue;
-
-        const existing = activeByName.get(rec.n);
-        if (!existing || rec.a > existing.a) {
-          activeByName.set(rec.n, rec);
-        }
 
         if (highlightedPolity && rec.n === highlightedPolity) {
           highlightedRecords.push(rec);
@@ -644,74 +842,111 @@ export function GlobeScene({
         ctx.restore();
       }
 
-      // Draw smart, legible polity labels sorted largest-area first (highlighted always first)
-      if (showLabels) {
-        const candidates = Array.from(activeByName.values()).sort((a, b) => {
-          const aHi = highlightedPolity !== null && a.n === highlightedPolity;
-          const bHi = highlightedPolity !== null && b.n === highlightedPolity;
-          if (aHi !== bHi) return aHi ? -1 : 1;
-          return b.a - a.a;
-        });
-
-        const placedBoxes: LabelBox[] = [];
-        const padX = 6;
-        const padY = 3;
-
-        ctx.globalAlpha = 1;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.lineJoin = 'round';
-        ctx.strokeStyle = 'rgba(5, 8, 17, 0.85)';
-        ctx.lineWidth = 4;
-
-        for (let i = 0; i < candidates.length; i++) {
-          const rec = candidates[i];
-          const isHighlighted = highlightedPolity !== null && rec.n === highlightedPolity;
-          if (!isHighlighted && rec.a < 120000) continue;
-
-          const [lat, lon] = rec.c;
-          const x = ((lon + 180) / 360) * OVERLAY_WIDTH;
-          const y = ((90 - lat) / 180) * OVERLAY_HEIGHT;
-
-          const fontSize = Math.round(
-            THREE.MathUtils.clamp(
-              11 + Math.log10(Math.max(rec.a, 10000) / 10000) * 5.2,
-              11,
-              22
-            )
-          );
-          ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-
-          const textWidth = ctx.measureText(rec.n).width;
-          const box: LabelBox = {
-            x1: x - textWidth / 2 - padX,
-            y1: y - fontSize / 2 - padY,
-            x2: x + textWidth / 2 + padX,
-            y2: y + fontSize / 2 + padY,
-          };
-
-          let overlaps = false;
-          for (let bi = 0; bi < placedBoxes.length; bi++) {
-            if (boxesOverlapWrapped(box, placedBoxes[bi])) {
-              overlaps = true;
-              break;
-            }
-          }
-          if (overlaps) continue;
-
-          placedBoxes.push(box);
-          ctx.fillStyle = isHighlighted ? '#fef08a' : 'rgba(241, 245, 249, 0.92)';
-          ctx.strokeText(rec.n, x, y);
-          ctx.fillText(rec.n, x, y);
-        }
-      }
-
       ctx.globalAlpha = 1;
       overlayTexture.needsUpdate = true;
     });
 
     return () => cancelAnimationFrame(frameId);
-  }, [records, year, highlightedPolity, showBorders, showLabels]);
+  }, [records, year, highlightedPolity, showBorders]);
+
+  // Sync floating crisp HTML polity labels when data, year, selection, or label toggle changes
+  useEffect(() => {
+    const labelLayer = labelLayerRef.current;
+    if (!labelLayer) return;
+
+    if (!showLabels) {
+      labelLayer.style.display = 'none';
+      labelLayer.replaceChildren();
+      labelItemsRef.current = [];
+      return;
+    }
+
+    labelLayer.style.display = 'block';
+
+    const activeByName = new Map<string, PolityRecord>();
+    for (let i = 0; i < records.length; i++) {
+      const rec = records[i];
+      if (rec.f > year || rec.t < year) continue;
+      const existing = activeByName.get(rec.n);
+      if (!existing || rec.a > existing.a) {
+        activeByName.set(rec.n, rec);
+      }
+    }
+
+    const candidates = Array.from(activeByName.values())
+      .filter((rec) => {
+        const isHighlighted = highlightedPolity !== null && rec.n === highlightedPolity;
+        return isHighlighted || rec.a >= 50000;
+      })
+      .sort((a, b) => {
+        const aHi = highlightedPolity !== null && a.n === highlightedPolity;
+        const bHi = highlightedPolity !== null && b.n === highlightedPolity;
+        if (aHi !== bHi) return aHi ? -1 : 1;
+        return b.a - a.a;
+      })
+      .slice(0, MAX_FLOATING_LABELS);
+
+    const frag = document.createDocumentFragment();
+    const items: FloatingLabelItem[] = [];
+
+    for (let i = 0; i < candidates.length; i++) {
+      const rec = candidates[i];
+      const isHighlighted = highlightedPolity !== null && rec.n === highlightedPolity;
+      const unitPos = latLonToVec3(rec.c[0], rec.c[1], 1).normalize();
+
+      const baseFontSize = THREE.MathUtils.clamp(
+        10 + Math.log10(Math.max(rec.a, 10000) / 10000) * 1.9,
+        10,
+        13.5
+      );
+      const fontSize = isHighlighted ? Math.max(14, Math.min(15, Math.round(baseFontSize + 2))) : Math.round(baseFontSize);
+
+      const el = document.createElement('span');
+      el.textContent = rec.n;
+      el.style.position = 'absolute';
+      el.style.left = '0';
+      el.style.top = '0';
+      el.style.willChange = 'transform, opacity';
+      el.style.whiteSpace = 'nowrap';
+      el.style.pointerEvents = 'none';
+      el.style.userSelect = 'none';
+      el.style.visibility = 'hidden';
+      el.style.opacity = '0';
+      el.style.lineHeight = '1.15';
+      el.style.fontFamily = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif';
+      el.style.fontSize = `${fontSize}px`;
+      el.style.textShadow = '0 1px 3px rgba(5, 8, 17, 0.95), 0 0 8px rgba(5, 8, 17, 0.85)';
+
+      if (isHighlighted) {
+        el.style.color = '#fef08a';
+        el.style.fontWeight = '700';
+        el.style.background = 'rgba(5, 8, 17, 0.72)';
+        el.style.border = '1px solid rgba(254, 240, 138, 0.45)';
+        el.style.borderRadius = '9999px';
+        el.style.padding = '1px 7px';
+        el.style.zIndex = '2';
+      } else {
+        el.style.color = 'rgba(248, 250, 252, 0.94)';
+        el.style.fontWeight = '600';
+        el.style.letterSpacing = '0.02em';
+        el.style.zIndex = '1';
+      }
+
+      const approxWidth = rec.n.length * fontSize * 0.62 + 12;
+      const approxHeight = fontSize + (isHighlighted ? 8 : 4);
+
+      frag.appendChild(el);
+      items.push({
+        el,
+        unitPos,
+        halfW: approxWidth * 0.5,
+        halfH: approxHeight * 0.5,
+      });
+    }
+
+    labelLayer.replaceChildren(frag);
+    labelItemsRef.current = items;
+  }, [records, year, highlightedPolity, showLabels]);
 
   // Build real J2000 starfield & constellations when celestial payload loads
   useEffect(() => {
@@ -857,7 +1092,12 @@ export function GlobeScene({
     };
   }, [focusTarget]);
 
-  return <div ref={containerRef} className="relative h-full w-full overflow-hidden bg-[#050811]" />;
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-[#050811]">
+      <div ref={containerRef} className="h-full w-full" />
+      <div ref={labelLayerRef} className="pointer-events-none absolute inset-0 overflow-hidden" />
+    </div>
+  );
 }
 
 export default GlobeScene;

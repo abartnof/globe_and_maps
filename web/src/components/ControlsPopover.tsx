@@ -19,6 +19,10 @@ export interface ControlsPopoverProps {
   onShowLabelsChange: (checked: boolean) => void;
   showConstellations: boolean;
   onShowConstellationsChange: (checked: boolean) => void;
+  showEquator: boolean;
+  onShowEquatorChange: (checked: boolean) => void;
+  showGrid: boolean;
+  onShowGridChange: (checked: boolean) => void;
   onResetView: () => void;
 }
 
@@ -31,6 +35,10 @@ export function ControlsPopover({
   onShowLabelsChange,
   showConstellations,
   onShowConstellationsChange,
+  showEquator,
+  onShowEquatorChange,
+  showGrid,
+  onShowGridChange,
   onResetView,
 }: ControlsPopoverProps) {
   return (
@@ -113,6 +121,24 @@ export function ControlsPopover({
                 checked={showConstellations}
                 onCheckedChange={onShowConstellationsChange}
                 aria-label="Toggle IAU constellations"
+              />
+            </label>
+
+            <label className="flex cursor-pointer items-center justify-between gap-3 text-sm">
+              <span className="font-medium text-foreground">Equator Line</span>
+              <Switch
+                checked={showEquator}
+                onCheckedChange={onShowEquatorChange}
+                aria-label="Toggle equator line"
+              />
+            </label>
+
+            <label className="flex cursor-pointer items-center justify-between gap-3 text-sm">
+              <span className="font-medium text-foreground">Lat/Lon Grid</span>
+              <Switch
+                checked={showGrid}
+                onCheckedChange={onShowGridChange}
+                aria-label="Toggle latitude and longitude grid"
               />
             </label>
           </div>
