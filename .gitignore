@@ -1,0 +1,20 @@
+# Dependencies & virtualenvs
+node_modules/
+.venv/
+__pycache__/
+*.py[cod]
+
+# Raw & intermediate large data files
+data/raw/
+data/processed/
+*.nc
+*.zip
+*.geojson
+
+# Build caches
+web/dist/
+.vite/
+
+# OS files
+.DS_Store
+*.swp
