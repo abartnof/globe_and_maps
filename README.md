@@ -1,35 +1,19 @@
-# Chronosphere — Self-Contained 3D Historical Globe
+# Chronosphere
 
-Interactive single-file 3D Earth globe (`globe.html`, ~3.1 MB raw / ~2.0 MB gzipped) built for iPhone Safari and desktop browsers.
+Self-contained 3D historical globe (`globe.html`, ~3.1 MB raw / ~2.0 MB gzipped) built for iPhone Safari and desktop browsers.
 
-## Features
-- **3D Displaced Relief:** Blue bathymetric ocean (`< 0 m`) and grayscale land elevation (`>= 0 m`) from the PALEOMAP 0 Ma PaleoDEM, with adjustable 3D mountain displacement.
-- **Historical Political Borders (3400 BCE – 2024 CE):** 1,594 unique polities (`10,952` merged polygon records) from Cliopatria, decompressed in-browser via native `DecompressionStream('gzip')`.
-- **Real J2000 Starfield & Constellations:** 5,044 naked-eye stars with B-V spectral colors and apparent magnitude sizing, plus 89 toggleable IAU constellation stick figures.
-- **Fuzzy Search + Time-Travel:** Powered by **Fuse.js**. Selecting a polity active in the current year highlights it and flies the camera to it; selecting one from another era shows a one-click **Time-travel** button.
-- **Touch & Desktop Controls:** Pinch-to-zoom, drag-to-orbit, tap-to-inspect polities, iOS safe-area insets, and `shadcn/ui` floating controls.
+- **3D terrain & ocean:** Blue bathymetry + grayscale land elevation with adjustable mountain relief.
+- **Historical borders (3400 BCE – 2024 CE):** 1,594 polities with time slider, playback, tap-to-inspect, and crisp floating labels.
+- **Search & time-travel:** Fuzzy search with one-click jump to any polity's active era.
+- **Starfield & overlays:** 5,044 J2000 stars plus toggleable IAU constellations, equator line, and lat/lon grid.
 
-## Hosting on GitHub Pages
-1. Push this repo to GitHub.
-2. Open `https://<your-username>.github.io/<repo>/globe.html` on your iPhone or desktop browser.
+Open **[globe.html](./globe.html)** directly (or visit the GitHub Pages URL).
 
-## Project Structure
-- `globe.html` — Ready-to-host, self-contained single-file build.
-- `pipeline/build_assets.py` — Offline Python pipeline generating compressed textures, Cliopatria JSON, and celestial JSON.
-- `web/` — Vite + React + TypeScript + Tailwind CSS + shadcn/ui + Three.js + Fuse.js frontend bundled via `vite-plugin-singlefile`.
-- `CLEANUP_NOTES.md` — List of large raw/intermediate files to remove once you approve cleanup.
-- `handoff_doc.md` — Original project handoff specification.
+## Data & Credits
+- **Historical Borders:** [Cliopatria](https://github.com/Seshat-Global-History-Databank/cliopatria) — Seshat Global History Databank (CC-BY 4.0; geometry simplified, merged, and gzip-compressed).
+- **Elevation & Bathymetry:** [PALEOMAP PaleoDEM](https://doi.org/10.5281/zenodo.5348492) — Christopher R. Scotese & Nicky M. Wright, 2018 (CC-BY 4.0; 0 Ma slice shaded, resampled, and WebP-encoded).
+- **Stars & Constellations:** [celestial_data](https://github.com/dieghernan/celestial_data) / [d3-celestial](https://github.com/ofrohn/d3-celestial) — Diego Hernangómez & Olaf Frohn (BSD 3-Clause).
+- **Libraries:** [Three.js](https://threejs.org/), [Fuse.js](https://www.fusejs.io/), [React](https://react.dev/), [shadcn/ui](https://ui.shadcn.com/) / [Radix UI](https://www.radix-ui.com/), [Tailwind CSS](https://tailwindcss.com/), [Lucide](https://lucide.dev/), [Vite](https://vite.dev/).
 
-## Rebuilding
-```bash
-# 1. Regenerate embedded assets (requires data/raw/ datasets)
-.venv/bin/python3.11 pipeline/build_assets.py
-
-# 2. Rebuild self-contained globe.html
-cd web && npm run build && cp dist/index.html ../globe.html
-```
-
-## Data Sources & Licenses
-- **Cliopatria:** Seshat Global History Databank (CC-BY 4.0)
-- **PALEOMAP PaleoDEM:** Scotese & Wright (2018) (CC-BY 4.0)
-- **Celestial Data:** `dieghernan/celestial_data` / `d3-celestial` (BSD 3-Clause)
+## License
+Code in this repository is licensed under the [MIT License](./LICENSE). Embedded datasets remain under their respective upstream licenses listed above.
